@@ -14,13 +14,3 @@ struct context  {
 };
 
 int parse_args(struct context* ctx, int argc, char* argv[]);
-
-//const char* opts[] = { "bind", "ro-bind", "net-pasta", NULL };
-//
-//enum parse_args_state {
-//	IDLE = -1,
-//	BIND = 0,
-//	RO_BIND = 1,
-//	NET_PASTA = 2,
-//};
-
