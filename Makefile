@@ -1,5 +1,5 @@
 CC := gcc
-CFLAGS := -Wall -ggdb
+CFLAGS := -Wall -ggdb -O0
 
 
 jailcel:  util.o jailcel.o

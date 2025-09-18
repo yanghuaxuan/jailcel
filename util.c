@@ -82,5 +82,10 @@ int parse_args(struct context* ctx, int argc, char* argv[]) {
 			break;
 		}
 	}
+	// mandate that cmds must be set
+	if (ctx->cmd == NULL) {
+		err = 1;
+	}
+
 	return err;
 }

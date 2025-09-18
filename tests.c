@@ -42,6 +42,7 @@ int main(void) {
 	//char* targv1 = { "jailcel", "--ro-bind", "hey", "yes", "--bind", "you", "too", "--net-pasta", "--ro-bind", "one", "two", "yes" };
 	int err = 0;
 
+	// "normal" usage
 	struct context test1_expected_ctx = {
 		{{"hey", "yes"}, {"one", "two"}},
 		{{"you", "too"}},
@@ -54,11 +55,13 @@ int main(void) {
 	assert(err == 0);
 	assert(ctx_equals(&test1_ctx, &test1_expected_ctx));
 
+	// invalid case
 	struct context test2_ctx = {0};
 	char* test2_argv[] = {"jailcel", "--ro-bind", "hey", };
 	err = parse_args(&test2_ctx, 12, test2_argv);
 	assert(err != 0);
 
+	// no opts (technically should never work in real usage, this is just for testing arg parsing)
 	struct context test3_expected_ctx = {
 		{},
 		{},
@@ -70,4 +73,10 @@ int main(void) {
 	err = parse_args(&test3_ctx, 2, test3_argv);
 	assert(err == 0);
 	assert(ctx_equals(&test3_ctx, &test3_expected_ctx));
+
+	// completely empty
+	struct context test4_ctx = {0};
+	char* test4_argv[] = {"jailcel" };
+	err = parse_args(&test4_ctx, 1, test4_argv);
+	assert(err != 0);
 }
