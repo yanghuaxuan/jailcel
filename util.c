@@ -8,8 +8,9 @@
 #define INNER_UGID 1000
 #define SZ_SMOLBUF 64
 
-static const char* opts[] = { "bind", "ro-bind", "net-pasta", NULL };
+static char* child_argv[] = { "replace_me", NULL };
 
+static const char* opts[] = { "bind", "ro-bind", "net-pasta", NULL };
 enum parse_args_state {
 	IDLE = -1,
 	BIND = 0,
@@ -37,6 +38,9 @@ int parse_args(struct context* ctx, int argc, char* argv[]) {
 				// assume last argv is the command to run
 				if (i == argc-1) { 
 					ctx->cmd = argv[i]; 
+					// TODO: Replace this
+					ctx->argv = child_argv;
+					ctx->argv[0] = argv[i];
 					i++;
 				} 
 				else { err = 1; }
