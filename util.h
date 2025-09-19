@@ -14,3 +14,5 @@ struct context  {
 };
 
 int parse_args(struct context* ctx, int argc, char* argv[]);
+
+int map_ugid();

@@ -1,6 +1,12 @@
+#include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
 
 #include "util.h"
+
+#define INNER_UGID 1000
+#define SZ_SMOLBUF 64
 
 static const char* opts[] = { "bind", "ro-bind", "net-pasta", NULL };
 
@@ -89,3 +95,43 @@ int parse_args(struct context* ctx, int argc, char* argv[]) {
 
 	return err;
 }
+
+// Create 1:1 uid and gid mapping inside new user namespace, with the inner uid/gid set to INNER_UGID
+int map_ugid(uid_t outer_uid, uid_t outer_gid) {
+	int fd;
+	char buf[SZ_SMOLBUF];
+	int err = 0;
+
+	if ( (fd = open("/proc/self/uid_map", O_WRONLY)) < 0) {
+		err = 1;
+		goto cleanup;
+	}
+	snprintf(buf, SZ_SMOLBUF, "%d %d %d", outer_uid, INNER_UGID, 1);
+	if (write(fd, buf, SZ_SMOLBUF) < 0) {
+		err = 1;
+	}
+	close(fd);
+
+	if ( (fd = open("/proc/self/setgroups", O_WRONLY)) < 0) {
+		err = 1;
+		goto cleanup;
+	}
+	snprintf(buf, SZ_SMOLBUF, "deny");
+	if (write(fd, buf, 5) < 0) {
+		err = 1;
+	}
+	close(fd);
+
+	if ( (fd = open("/proc/self/gid_map", O_WRONLY)) < 0) {
+		err = 1;
+		goto cleanup;
+	}
+	snprintf(buf, SZ_SMOLBUF, "%d %d %d", outer_gid, INNER_UGID, 1);
+	if (write(fd, buf, SZ_SMOLBUF) < 0) {
+		err = 1;
+	}
+	close(fd);
+
+cleanup:
+	return err;
+} 

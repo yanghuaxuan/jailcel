@@ -16,11 +16,18 @@
  * --net-pasta
  */
 
+#define _GNU_SOURCE
 #include <string.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <sched.h>
+#include <stdlib.h>
 
 #include "util.h"
 
+#define error_log(msg) fprintf(stderr, msg)
 
 int main(int argc, char* argv[]) {
 	// unshare() -> net,user
@@ -33,9 +40,91 @@ int main(int argc, char* argv[]) {
 
 	/** Super rudimentary command line parser state machine */
 	struct context ctx = { 0 };
+	int pid;
+	int syncpipe[2];
+	char buf[512];
+	uid_t outer_euid, outer_egid;
+	int wstatus = 0;
 	int err = 0;
 
-	err = parse_args(&ctx, argc, argv);
+	if ( (outer_euid = geteuid()) == 0) {
+		error_log("running as root is not supported!");
+		err = 1;
+		goto cleanup;
+	}
+	if ( (outer_egid = getegid()) == 0) {
+		error_log("running as root is not supported!");
+		err = 1;
+		goto cleanup;
+	}
+
+	if ( (err = parse_args(&ctx, argc, argv) != 0) ) {
+		error_log("invalid arguments");
+		err = 1;
+		goto cleanup;
+	}
+	if ( (err = pipe(syncpipe)) < 0 ) {
+		error_log("could not create pipe");
+		err = 1;
+		goto cleanup;
+	}
+
+	switch(pid = fork()) {
+	case -1:
+		error_log("could not fork");
+		err = 1;
+		break;
+	case 0:
+		close(syncpipe[0]);
+
+		if (unshare(CLONE_NEWCGROUP|CLONE_NEWIPC|CLONE_NEWNET|CLONE_NEWNS|CLONE_NEWPID|CLONE_NEWTIME|CLONE_NEWUSER|CLONE_NEWUTS) < 0) {
+			error_log("could not unshare");
+			err = 1;
+		}
+		if (map_ugid(outer_euid, outer_egid) != 0) {
+			error_log("could not map uid_map and gid_map");
+			err = 1;
+		}
+
+		if (write(syncpipe[1], "", 1) != 1) {
+			error_log("could not write to syncpipe");
+			err = 1;
+		}
+		close(syncpipe[1]);
+		system("bash");
+		break;
+	default:
+		close(syncpipe[1]);
+
+		// What to do if EOF instead of 1 byte? Just run through anyway so wait is called.
+		if (read(syncpipe[0], buf, 1) < 0) {
+			error_log("could not read syncpipe");
+			err = 1;
+		}
+
+		printf("%d\n", pid);
+		if (waitpid(pid, &wstatus, 0) < 0) {
+			error_log("could not waitpid");
+			err = 1;
+		}
+		if (!WIFEXITED(wstatus)) {
+			error_log("program exited abnormally");
+			err = 1;
+		}
+		if (WEXITSTATUS(wstatus) != 0) {
+			error_log("program exited with non-zero status");
+			err = 1;
+		}
+
+		close(syncpipe[0]);
+		break;
+	}
+
+cleanup:
+	if (err) {
+		return err;
+	}
+	return 0;
 }
 
 /** TODO:
