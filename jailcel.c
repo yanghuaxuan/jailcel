@@ -28,25 +28,27 @@
 #include <fcntl.h>
 #include <asm/termbits.h>
 #include <sys/ioctl.h>
+#include <errno.h>
 
 #include "util.h"
 
 #define SZ_CLONE_STK 65536
 #define SZ_DUMMYBUF 512 // size of stack dummy buffer to be used and abused
 
-#define error_log(msg) fprintf(stderr, msg)
+#define error_log(...) fprintf(stderr, __VA_ARGS__)
 
 struct child_exec_args {
 	uid_t outer_uid;
 	uid_t outer_gid;
 	int syncpipe[2];	/* wait for child to prepare namespace */
 	int waitpipe[2];	/* wait for parent to do additional configurations before dropping all capabilities and exec'ing cmd */
+					/* both pipes send '\0' to indicate success,  anything else indicates an error */
 	struct context* ctx;
 };
+
 int fn_child_exec(void* arg) {
 	struct child_exec_args* farg = (struct child_exec_args*)arg;
-	int err = 0;
-	char buf[1] = { 0 };
+	char buf[SZ_DUMMYBUF] = { 0 };
 
 //	printf("pointer passed to fn_child_exec %p\n", arg);
 //	printf("child outer_uid %d\n", farg->outer_gid);
@@ -57,34 +59,64 @@ int fn_child_exec(void* arg) {
 
 	if (map_ugid(farg->outer_uid, farg->outer_gid) != 0) {
 		error_log("could not map uid_map and gid_map");
-		return 1;
+		buf[0] = 'x';
+	} else {
+		buf[0] = '\0';
 	}
 
-	if (write(farg->syncpipe[1], "", 1) != 1) {
+	if (write(farg->syncpipe[1], buf, 1) != 1) {
 		error_log("could not write to syncpipe");
-		err = 1;
+		goto cleanup;
 	}
-	close(farg->syncpipe[1]);
-	if (err) {
-		return 1;
+	if (buf[0] != '\0') {
+		goto cleanup;
 	}
 
-	// wait for additional configuration from parent before exec
+	// wait for additional configuration from parent
 	if (read(farg->waitpipe[0], buf, 1) != 1) {
 		error_log("could not read waitpipe");
-		err = 1;
+		goto cleanup;
 	}
-	close(farg->waitpipe[0]);
-	if (err) {
-		return 1;
+	if (buf[0] != '\0') {
+		error_log("received non-OK sync from parent, exiting...");
+		goto cleanup;
 	}
 
 	// TODO: Drop all privileges before execing + Unveil
 
 	//printf("slkdfdfsdf: %s\n", farg->ctx->cmd);
 	execvp(farg->ctx->cmd, farg->ctx->argv);
+	error_log("could not exec: %s\n", strerror(errno));
+cleanup:
+	close(farg->syncpipe[1]);
+	close(farg->waitpipe[0]);
 
-	error_log("could not exec");
+	return 1;
+}
+
+int fn_child_pasta(void* args) {
+	// args is pointer to clone_pid (int)
+	char buf[SZ_DUMMYBUF];
+	int nullfd;
+
+	// honestly these should never error out in a normal GNU/Linux system; not error logging these
+	if (setpgid(0, 0) < 0) {
+		error_log("i was wrong");
+		return 1;
+	}
+	if ( (nullfd = open("/dev/null", O_RDWR|O_CLOEXEC)) < 0) {
+		error_log("i was wrong");
+		return 1;
+	}
+
+	dup2(nullfd, 0);
+	dup2(nullfd, 1);
+	dup2(nullfd, 2);
+
+	snprintf(buf, SZ_DUMMYBUF, "%d", *(int*)args);
+	/** TODO: Consider clearing environment? */
+	execlp("pasta", "pasta", "-f", "-i", "wg0", "--outbound-if4", "wg0", "--config-net", buf, (char*)NULL);
+	error_log("could not exec pasta");
 
 	return 1;
 }
@@ -98,11 +130,11 @@ int main(int argc, char* argv[]) {
 		// drop all capabilities
 		// exec cmd
 
-	/** Super rudimentary command line parser state machine */
-	int clone_pid;
-	char* clone_stk;
+	int clone_pid, pasta_pid;
 	uid_t outer_euid, outer_egid;
-	char buf[SZ_DUMMYBUF];
+	char buf[SZ_DUMMYBUF] = { 0 };
+	char clone_stk1[SZ_CLONE_STK] = { 0 };
+	char clone_stk2[SZ_CLONE_STK] = { 0 };
 	struct context ctx = { 0 };
 	struct child_exec_args farg = { 0 };
 	int wstatus = 0;
@@ -126,15 +158,9 @@ int main(int argc, char* argv[]) {
 		err = 1;
 		goto cleanup;
 	}
-	if ( ((err = pipe(syncpipe)) < 0) || (err = pipe(waitpipe) < 0)) {
+	if ( ((err = pipe2(syncpipe, O_CLOEXEC)) < 0) || (err = pipe2(waitpipe, O_CLOEXEC) < 0)) {
 		error_log("could not create pipes");
 		err = 1;
-		goto cleanup;
-	}
-
-	if ( !(clone_stk = malloc(SZ_CLONE_STK))) {
-		error_log("could not allocate memory for clone stack");
-		err =1;
 		goto cleanup;
 	}
 
@@ -148,64 +174,89 @@ int main(int argc, char* argv[]) {
 	//printf("parent farg pointer: %p\n", &farg);
 
 	clone_pid = clone(fn_child_exec, 
-		clone_stk+SZ_CLONE_STK, 
+		clone_stk1+SZ_CLONE_STK, 
 		CLONE_NEWCGROUP|CLONE_NEWIPC|CLONE_NEWNET|CLONE_NEWNS|CLONE_NEWPID|CLONE_NEWTIME|CLONE_NEWUSER|CLONE_NEWUTS|SIGCHLD,
 		&farg);
 	close(syncpipe[1]); // don't need write end in parent
 	if (clone_pid < 0) {
-		error_log("could not clone");
+		error_log("could not clone exec_child");
 		err = 1;
-		goto cleanup;
 	}
 
 	if (read(syncpipe[0], buf, 1) < 0) {
 		error_log("could not read syncpipe");
 		err = 1;
 	}
+	if (buf[0] != '\0') {
+		err = 1;
+	}
 	close(syncpipe[0]);
 
-	switch(fork()) {
-	case -1:
-		error_log("could not fork");
+	if ( (pasta_pid = clone(fn_child_pasta, clone_stk2+SZ_CLONE_STK, SIGCHLD, &clone_pid)) < 0) {
+		error_log("could not clone exec_pasta");
 		err = 1;
-	case 0:
-		int nullfd;
-		int ttyfd;
-		// pasta doesn't need these
-		close(waitpipe[0]);
-		close(waitpipe[1]);
-
-		// run in background
-		if (setpgid(0, 0) < 0) {
-			err = 1;
-		}
-
-		if ( (nullfd = open("/dev/null", O_RDWR)) < 0) {
-			err = 1;
-			break;
-		}
-		if ( (ttyfd = open("/dev/tty", O_RDWR)) < 0) {
-			err = 1;
-			break;
-		}
-
-		dup2(nullfd, 0);
-		dup2(nullfd, 1);
-		dup2(nullfd, 2);
-
-		snprintf(buf, SZ_DUMMYBUF, "%d", clone_pid);
-		/** TODO: Consider clearing environment? */
-		execlp("pasta", "pasta", "-f", "-i", "wg0", "--outbound-if4", "wg0", "--config-net", buf, (char*)NULL);
-		error_log("could not exec pasta");
-		err = 1;
-		break;
-	default:
-		printf("wating 5 seconds to get pasta to setup...\n");
-		sleep(5);
-		write(waitpipe[1], "", 1);
-		waitpid(clone_pid, &wstatus, __WCLONE);
-		break;
+		goto cleanup;
 	}
+
+	printf("wating 5 seconds to get pasta to setup...\n");
+	sleep(5);
+	if (waitpid(pasta_pid, 0, WNOHANG) != 0) {
+		error_log("pasta couldn't start up. exiting...");
+		err = 1;
+	}
+	buf[0] = (err) ? 'x' : '\0';
+	write(waitpipe[1], buf, 1);
+
+	waitpid(clone_pid, &wstatus, __WCLONE);
+	waitpid(pasta_pid, &wstatus, __WCLONE);
+
+//	switch(pasta_pid = fork()) {
+//	case -1:
+//		error_log("could not fork");
+//		err = 1;
+//	case 0:
+//		int nullfd;
+//		int ttyfd;
+//		// pasta doesn't need these
+//		close(waitpipe[0]);
+//		close(waitpipe[1]);
+//
+//		// run in background
+//		if (setpgid(0, 0) < 0) {
+//			err = 1;
+//		}
+//
+//		if ( (nullfd = open("/dev/null", O_RDWR)) < 0) {
+//			err = 1;
+//			break;
+//		}
+//		if ( (ttyfd = open("/dev/tty", O_RDWR)) < 0) {
+//			err = 1;
+//			break;
+//		}
+//
+//		dup2(nullfd, 0);
+//		dup2(nullfd, 1);
+//		dup2(nullfd, 2);
+//
+//		snprintf(buf, SZ_DUMMYBUF, "%d", clone_pid);
+//		/** TODO: Consider clearing environment? */
+//		execlp("pasta", "pasta", "-f", "-i", "wg0", "--outbound-if4", "wg0", "--config-net", buf, (char*)NULL);
+//		error_log("could not exec pasta");
+//		err = 1;
+//		break;
+//	default:
+//		printf("wating 5 seconds to get pasta to setup...\n");
+//		sleep(5);
+//		if (waitpid(pasta_pid, 0, WNOHANG) != 0) {
+//			error_log("pasta couldn't start up. exiting...");
+//			err = 1;
+//			break;
+//		}
+//		write(waitpipe[1], "", 1);
+//		waitpid(clone_pid, &wstatus, __WCLONE);
+//		break;
+//	}
 
 	//write()
 
@@ -266,7 +317,6 @@ int main(int argc, char* argv[]) {
 //	}
 //
 cleanup:
-	free(clone_stk);
 	return err;
 }
 
