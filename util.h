@@ -2,9 +2,16 @@
 #define _UTIL_H
 #endif
 
+#define _GNU_SOURCE
 #include <stdbool.h>
+#include <sched.h>
+#include <linux/sched.h>
+#include <sys/syscall.h>
 
 #define MAX_BINDS 64
+
+#define clone3(CL_ARGS) syscall(SYS_clone3, CL_ARGS, sizeof(struct clone_args))
+#define pidfd_kill(PIDFD, SIG) syscall(SYS_pidfd_send_signal, PIDFD, SIG, NULL, 0)
 
 struct context  {
 	const char* ro_binds[MAX_BINDS][2];
@@ -17,3 +24,4 @@ struct context  {
 int parse_args(struct context* ctx, int argc, char* argv[]);
 
 int map_ugid();
+

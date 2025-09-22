@@ -22,60 +22,57 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/types.h>
 #include <sched.h>
 #include <stdlib.h>
 #include <signal.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <sys/capability.h>
+#include <stdint.h>
+#include <poll.h>
 
 #include "util.h"
 
 #define SZ_CLONE_STK 65536
-#define SZ_DUMMYBUF 512 // size of stack dummy buffer to be used and abused
+#define SZ_DUMMYBUF 1024 // size of stack dummy buffer to be used and abused
 
 #define error_log(...) fprintf(stderr, __VA_ARGS__)
 
-struct child_exec_args {
-	uid_t outer_uid;
-	uid_t outer_gid;
-	int syncpipe[2];	/* wait for child to prepare namespace */
-	int waitpipe[2];	/* wait for parent to do additional configurations before dropping all capabilities and exec'ing cmd */
-					/* both pipes send '\0' to indicate success,  anything else indicates an error */
-	struct context* ctx;
-};
-
-int fn_child_exec(void* arg) {
-	struct child_exec_args* farg = (struct child_exec_args*)arg;
+int fn_child_exec(int syncpipe1[2], int syncpipe2[2], 
+		uid_t outer_uid, uid_t outer_gid,
+		struct context* ctx)
+{
 	char buf[SZ_DUMMYBUF] = { 0 };
 	int err = 0;
 
 //	printf("pointer passed to fn_child_exec %p\n", arg);
 //	printf("child outer_uid %d\n", farg->outer_gid);
 
-	//// for child, we write to syncpipe, and read waitpipe
+	//// for child, we write to syncpipe1, and read syncpipe2
 
-	if (map_ugid(farg->outer_uid, farg->outer_gid) != 0) {
+	if (map_ugid(outer_uid, outer_gid) != 0) {
 		error_log("could not map uid_map and gid_map\n");
 		err = 1;
+		// wait until write to return
 	}
 	buf[0] = (err) ? 'x' : '\0';
-	if (write(farg->syncpipe[1], buf, 1) != 1) {
-		error_log("could not write to syncpipe\n");
+	if (write(syncpipe1[1], buf, 1) != 1) {
+		error_log("could not write to syncpipe1\n");
 		err = 1;
 	}
 	if (err) {
-		goto cleanup;
+		return 1;
 	}
 
 	// wait for additional configuration from parent
-	if (read(farg->waitpipe[0], buf, 1) != 1) {
-		error_log("could not read waitpipe\n");
-		goto cleanup;
+	if (read(syncpipe2[0], buf, 1) != 1) {
+		error_log("could not read syncpipe2\n");
+		return 1;
 	}
 	if (buf[0] != '\0') {
 		error_log("received non-OK wait from parent, child_exec exiting...\n");
-		goto cleanup;
+		return 1;
 	}
 
 	// TODO: Drop all privileges before execing + Unveil
@@ -83,22 +80,18 @@ int fn_child_exec(void* arg) {
 
 	if (cap_set_mode(CAP_MODE_NOPRIV)) {
 		error_log("couldn't set mode\n");
-		goto cleanup;
+		return 1;
 	}
-	execvp(farg->ctx->cmd, farg->ctx->argv);
+	execvp(ctx->cmd, ctx->argv);
 	error_log("could not exec: %s\n", strerror(errno));
-cleanup:
-	close(farg->syncpipe[0]);
-	close(farg->syncpipe[1]);
-	close(farg->waitpipe[0]);
-	close(farg->waitpipe[1]);
 
-	return err;
+	return 1;
 }
 
-int fn_child_pasta(void* args) {
+int fn_child_pasta(int clone_pid) {
+	// TODO: ideally, we want to pass in clone_pidfd instead of just pid
 	// args is pointer to clone_pid (int)
-	char buf[SZ_DUMMYBUF];
+	char buf[SZ_DUMMYBUF] = { 0 };
 	int nullfd;
 
 	if (setpgid(0, 0) < 0) {
@@ -108,12 +101,11 @@ int fn_child_pasta(void* args) {
 		return 1;
 	}
 
-
 	dup2(nullfd, 0);
 	dup2(nullfd, 1);
 	dup2(nullfd, 2);
 
-	snprintf(buf, SZ_DUMMYBUF, "%d", *(int*)args);
+	snprintf(buf, SZ_DUMMYBUF, "%d", clone_pid);
 	/** TODO: Consider clearing environment? */
 	execlp("pasta", "pasta", "-f", "-i", "wg0", "--outbound-if4", "wg0", "--config-net", buf, (char*)NULL);
 	error_log("could not exec pasta\n");
@@ -130,18 +122,30 @@ int main(int argc, char* argv[]) {
 		// drop all capabilities
 		// exec cmd
 
-	uid_t outer_euid, outer_egid;
 	char buf[SZ_DUMMYBUF] = { 0 };
-	char clone_stk1[SZ_CLONE_STK] = { 0 };
-	char clone_stk2[SZ_CLONE_STK] = { 0 };
+	//char clone_stk1[SZ_CLONE_STK] = { 0 };
+	//char clone_stk2[SZ_CLONE_STK] = { 0 };
 	struct context ctx = { 0 };
-	struct child_exec_args farg = { 0 };
-	int clone_pid = 0; 
-	int pasta_pid = 0;
+	//struct child_exec_args farg = { 0 };
 	int wstatus = 0;
 	int err = 0;
-	int syncpipe[2] = { -1, -1 };
-	int waitpipe[2] = { -1, -1 };
+	struct clone_args cl_args1 = { 0 };
+	struct clone_args cl_args2 = { 0 };
+	int syncpipe1[2] = { -1, -1 };
+	int syncpipe2[2] = { -1, -1 };
+	int clone_pid = 0;
+	int clone_pidfd = 0; 
+	int pasta_pidfd = 0;
+	int pasta_pid = 0;
+	uid_t outer_euid = -1;
+	gid_t outer_egid = -1;
+	struct pollfd pfd1 = { 0 };
+	struct pollfd pfd2 = { 0 };
+	struct pollfd pfds[2] = { 0 };
+	int poll_res = 0;
+	int c_pfds, n_pfds;
+
+	c_pfds = n_pfds = 2;
 
 	if ( (outer_euid = geteuid()) == 0) {
 		error_log("running as root is not supported!\n");
@@ -156,47 +160,79 @@ int main(int argc, char* argv[]) {
 		error_log("invalid arguments\n");
 		return 1;
 	}
-	if ( ((err = pipe2(syncpipe, O_CLOEXEC)) < 0) || (err = pipe2(waitpipe, O_CLOEXEC) < 0)) {
+	if ( ((err = pipe2(syncpipe1, O_CLOEXEC)) < 0) || (err = pipe2(syncpipe2, O_CLOEXEC) < 0)) {
 		error_log("could not create pipes\n");
 		return 1;
 	}
 
-	farg.syncpipe[0] = syncpipe[0];
-	farg.syncpipe[1] = syncpipe[1];
-	farg.waitpipe[0] = waitpipe[0];
-	farg.waitpipe[1] = waitpipe[1];
-	farg.outer_uid = outer_euid;
-	farg.outer_gid = outer_egid;
-	farg.ctx = &ctx;
+	//farg.syncpipe1[0] = syncpipe1[0];
+	//farg.syncpipe1[1] = syncpipe1[1];
+	//farg.syncpipe2[0] = syncpipe2[0];
+	//farg.syncpipe2[1] = syncpipe2[1];
+	//farg.outer_uid = outer_euid;
+	//farg.outer_gid = outer_egid;
+	//farg.ctx = &ctx;
 	//printf("parent farg pointer: %p\n", &farg);
 
-	clone_pid = clone(fn_child_exec, 
-		clone_stk1+SZ_CLONE_STK, 
-		CLONE_NEWCGROUP|CLONE_NEWIPC|CLONE_NEWNET|CLONE_NEWNS|CLONE_NEWPID|CLONE_NEWTIME|CLONE_NEWUSER|CLONE_NEWUTS|SIGCHLD,
-		&farg);
-	if (clone_pid < 0) {
-		error_log("could not clone exec_child\n");
+	cl_args1.flags = CLONE_NEWCGROUP|CLONE_NEWIPC|CLONE_NEWNET|CLONE_NEWNS|
+			CLONE_NEWPID|CLONE_NEWTIME|CLONE_NEWUSER|CLONE_NEWUTS|
+			CLONE_PIDFD;
+	cl_args1.exit_signal = SIGCHLD;
+	cl_args1.stack = 0;
+	cl_args1.stack_size = 0;
+	cl_args1.pidfd = (uint64_t)&clone_pidfd;
+
+	 switch (clone_pid = clone3(&cl_args1)) {
+	 case -1:
+	 	error_log("could not clone exec child\n");
+	 case 0:
+		fn_child_exec(syncpipe1, syncpipe2, outer_euid, outer_egid, &ctx);
 		err = 1;
 		goto cleanup;
-	}
+	 default:
+	 }
 
-	if (read(syncpipe[0], buf, 1) < 0) {
-		error_log("could not read syncpipe\n");
+	//clone_pid = clone(fn_child_exec, 
+	//	clone_stk1+SZ_CLONE_STK, 
+	//	CLONE_NEWCGROUP|CLONE_NEWIPC|CLONE_NEWNET|CLONE_NEWNS|CLONE_NEWPID|CLONE_NEWTIME|CLONE_NEWUSER|CLONE_NEWUTS|SIGCHLD,
+	//	&farg);
+	//if (clone_pid < 0) {
+	//	error_log("could not clone exec_child\n");
+	//	err = 1;
+	//	goto cleanup;
+	//}
+
+	if (read(syncpipe1[0], buf, 1) < 0) {
+		error_log("could not read syncpipe1\n");
 		err = 1;
 	}
 	if (buf[0] != '\0') {
 		err = 1;
 	}
 
-	if ( (pasta_pid = clone(fn_child_pasta, clone_stk2+SZ_CLONE_STK, SIGCHLD, &clone_pid)) < 0) {
-		error_log("could not clone exec_pasta\n");
-		err = 1;
-		// risky to goto here; would likely cause a deadlock from waiting on clone_pid
+	//if ( (pasta_pid = clone(fn_child_pasta, clone_stk2+SZ_CLONE_STK, SIGCHLD, &clone_pid)) < 0) {
+	//	error_log("could not clone exec_pasta\n");
+	//	err = 1;
+	//	// risky to goto here; would likely cause a deadlock from waiting on clone_pid
+	//}
+	cl_args2.flags = CLONE_PIDFD;
+	cl_args2.exit_signal = SIGCHLD;
+	cl_args2.stack = 0;
+	cl_args2.stack_size = 0;
+	cl_args2.pidfd = (uint64_t)&pasta_pidfd;
+	switch (pasta_pid = clone3(&cl_args2)) {
+	case -1:
+		error_log("could not clone exec child\n");
+	case 0:
+	       fn_child_pasta(clone_pid);
+	       err = 1;
+	       goto cleanup;
+	default:
 	}
 
 	printf("wating 5 seconds to get pasta to setup...\n");
 	sleep(5);
-	if (waitpid(pasta_pid, 0, WNOHANG|__WALL) != 0) {
+	if (waitid(P_PIDFD, pasta_pidfd, NULL, WEXITED|WSTOPPED|WNOHANG) != 0) {
 		error_log("pasta couldn't start up.\n");
 		err = 1;
 	}
@@ -206,14 +242,41 @@ int main(int argc, char* argv[]) {
 
 cleanup:
 	buf[0] = (err) ? 'x' : '\0';
-	write(waitpipe[1], buf, 1);
+	write(syncpipe2[1], buf, 1);
 
-	waitpid(clone_pid, &wstatus, __WALL);
-	waitpid(pasta_pid, &wstatus, __WALL);
-	close(syncpipe[0]);
-	close(syncpipe[1]);
-	close(waitpipe[0]);
-	close(waitpipe[1]);
+	pfd1.fd = clone_pidfd;
+	pfd2.fd = pasta_pidfd;
+	pfd1.events = pfd2.events = POLLIN;
+
+	pfds[0] = pfd1;
+	pfds[1] = pfd2;
+
+	// wait + assure mutual death if one dies
+	while (c_pfds > 0) {
+		if ( (poll_res = poll(pfds, n_pfds, -1)) < 0) {
+			error_log("error polling\n");
+			err = 1;
+			break;
+		}
+		if (pfd1.revents & POLLIN) {
+			// pasta should close by itself
+			waitid(P_PIDFD, clone_pidfd, NULL, WEXITED|WSTOPPED);
+		}
+		if (pfd2.revents & POLLIN) {
+			error_log("pasta exited; exiting...\n");
+			waitid(P_PIDFD, pasta_pidfd, NULL, WEXITED|WSTOPPED);
+			pidfd_kill(clone_pidfd, SIGHUP);
+		}
+		c_pfds-=poll_res;
+	}
+  
+	//waitpid(clone_pidfd, &wstatus, __WALL);
+	//waitpid(pasta_pid, &wstatus, __WALL);
+
+	close(syncpipe1[0]);
+	close(syncpipe1[1]);
+	close(syncpipe2[0]);
+	close(syncpipe2[1]);
 
 	return err;
 }
