@@ -39,11 +39,12 @@
 
 #define error_log(...) fprintf(stderr, __VA_ARGS__)
 
-int fn_child_exec(int syncpipe1[2], int syncpipe2[2], 
-		uid_t outer_uid, uid_t outer_gid,
-		struct context* ctx)
-{
-	char buf[SZ_DUMMYBUF] = { 0 };
+static char buf[SZ_DUMMYBUF] = { 0 };
+static int syncpipe1[2] = { -1, -1 };
+static int syncpipe2[2] = { -1, -1 };
+static struct context ctx = { 0 };
+
+int fn_child_exec(uid_t outer_uid, uid_t outer_gid) {
 	int err = 0;
 
 //	printf("pointer passed to fn_child_exec %p\n", arg);
@@ -82,7 +83,7 @@ int fn_child_exec(int syncpipe1[2], int syncpipe2[2],
 		error_log("couldn't set mode\n");
 		return 1;
 	}
-	execvp(ctx->cmd, ctx->argv);
+	execvp(ctx.cmd, ctx.argv);
 	error_log("could not exec: %s\n", strerror(errno));
 
 	return 1;
@@ -91,7 +92,6 @@ int fn_child_exec(int syncpipe1[2], int syncpipe2[2],
 int fn_child_pasta(int clone_pid) {
 	// TODO: ideally, we want to pass in clone_pidfd instead of just pid
 	// args is pointer to clone_pid (int)
-	char buf[SZ_DUMMYBUF] = { 0 };
 	int nullfd;
 
 	if (setpgid(0, 0) < 0) {
@@ -122,17 +122,13 @@ int main(int argc, char* argv[]) {
 		// drop all capabilities
 		// exec cmd
 
-	char buf[SZ_DUMMYBUF] = { 0 };
 	//char clone_stk1[SZ_CLONE_STK] = { 0 };
 	//char clone_stk2[SZ_CLONE_STK] = { 0 };
-	struct context ctx = { 0 };
 	//struct child_exec_args farg = { 0 };
 	int wstatus = 0;
 	int err = 0;
 	struct clone_args cl_args1 = { 0 };
 	struct clone_args cl_args2 = { 0 };
-	int syncpipe1[2] = { -1, -1 };
-	int syncpipe2[2] = { -1, -1 };
 	int clone_pid = 0;
 	int clone_pidfd = 0; 
 	int pasta_pidfd = 0;
@@ -186,7 +182,7 @@ int main(int argc, char* argv[]) {
 	 case -1:
 	 	error_log("could not clone exec child\n");
 	 case 0:
-		fn_child_exec(syncpipe1, syncpipe2, outer_euid, outer_egid, &ctx);
+		fn_child_exec(outer_euid, outer_egid);
 		err = 1;
 		goto cleanup;
 	 default:
