@@ -7,10 +7,10 @@
 #define MAX_BINDS 64
 
 struct context  {
-	char* ro_binds[MAX_BINDS][2];
-	char* binds[MAX_BINDS][2];
-	char* cmd;	// command that'll be ran after unsharing namespaces, and dropping all caps
-	char** argv;	// TODO: args not actually supported yet. For now, we just supply the required first arg
+	const char* ro_binds[MAX_BINDS][2];
+	const char* binds[MAX_BINDS][2];
+	const char* cmd;	// command that'll be ran after unsharing namespaces, and dropping all caps
+	char*const* argv;		// TODO: args not actually supported yet. For now, we just supply the required first arg
 	bool pasta_up;
 };
 
