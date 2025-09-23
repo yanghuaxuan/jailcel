@@ -226,7 +226,7 @@ int main(int argc, char* argv[]) {
 	default:
 	}
 
-	printf("wating 5 seconds to get pasta to setup...\n");
+	error_log("wating 5 seconds to get pasta to setup...\n");
 	sleep(5);
 	if (waitid(P_PIDFD, pasta_pidfd, NULL, WEXITED|WSTOPPED|WNOHANG) != 0) {
 		error_log("pasta couldn't start up.\n");
