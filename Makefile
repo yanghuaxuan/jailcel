@@ -1,15 +1,17 @@
 CC := gcc
-CFLAGS := -Wall -ggdb -O0 -lcap
+CFLAGS := -Wall -std=c23 -ggdb -O0 -lcap
 
+objects = jailcel.o util.o unveil.o
 
-jailcel:  util.o jailcel.o
-	$(CC) $(CFLAGS) -o jailcel util.o jailcel.o
+jailcel: $(objects)
+	$(CC) $(CFLAGS) -o $@ $^
 
 util.o: util.c
-	$(CC) $(CFLAGS) -o util.o -c util.c
-
+	$(CC) $(CFLAGS) -o $@ -c $^
 jailcel.o: jailcel.c
-	$(CC) $(CFLAGS) -o jailcel.o -c jailcel.c
+	$(CC) $(CFLAGS) -o $@ -c $^
+unveil.o: unveil.c
+	$(CC) $(CFLAGS) -o $@ -c $^
 
 tests.o: tests.c
 	$(CC) $(CFLAGS) -o tests.o -c tests.c

@@ -2,7 +2,7 @@
  * jailcel - simple sandbox for potentially insecure applications via isolation
  *
  * Usage:
- * jailcel [OPTIONS] cmd
+ * jailcel [OPTIONS] cmd [args...]
  *
  * By default it will run cmd in a new namespace, and sets a tmpfs root that contains the bare minimum to run an isolated application. This means:
  * - A bare minimum /dev directory (null, random, etc.)
@@ -21,25 +21,31 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <unistd.h>
-#include <sys/wait.h>
-#include <sys/types.h>
 #include <sched.h>
 #include <stdlib.h>
 #include <signal.h>
 #include <fcntl.h>
 #include <errno.h>
-#include <sys/capability.h>
 #include <stdint.h>
 #include <poll.h>
+#include <sys/wait.h>
+#include <sys/types.h>
+#include <sys/capability.h>
+#include <linux/limits.h>
+#include <linux/sched.h>
 
 #include "util.h"
+#include "unveil.h"
+#include "syscalls.h"
 
-#define SZ_CLONE_STK 65536
-#define SZ_DUMMYBUF 1024 // size of stack dummy buffer to be used and abused
-
+#define MAX(A,B) (A>B ? A:B)
 #define error_log(...) fprintf(stderr, __VA_ARGS__)
 
-static char buf[SZ_DUMMYBUF] = { 0 };
+#define SZ_CLONE_STK 65536
+
+constexpr int sz_buf = MAX(4096, PATH_MAX);
+
+static char buf[sz_buf] = { 0 };
 static int syncpipe1[2] = { -1, -1 };
 static int syncpipe2[2] = { -1, -1 };
 static struct context ctx = { 0 };
@@ -66,7 +72,9 @@ int fn_child_exec(uid_t outer_uid, uid_t outer_gid) {
 		return 1;
 	}
 
-	// wait for additional configuration from parent
+	unveil(buf, sz_buf);
+
+	// wait for additional configuration from parent (i.e. pasta)
 	if (read(syncpipe2[0], buf, 1) != 1) {
 		error_log("could not read syncpipe2\n");
 		return 1;
@@ -83,7 +91,7 @@ int fn_child_exec(uid_t outer_uid, uid_t outer_gid) {
 		error_log("couldn't set mode\n");
 		return 1;
 	}
-	execvp(ctx.cmd, ctx.argv);
+	execvp(ctx.cmd, (char *const*)ctx.argv);
 	error_log("could not exec: %s\n", strerror(errno));
 
 	return 1;
@@ -105,7 +113,7 @@ int fn_child_pasta(int clone_pid) {
 	dup2(nullfd, 1);
 	dup2(nullfd, 2);
 
-	snprintf(buf, SZ_DUMMYBUF, "%d", clone_pid);
+	snprintf(buf, sz_buf, "%d", clone_pid);
 	/** TODO: Consider clearing environment? */
 	execlp("pasta", "pasta", "-f", "-i", "wg0", "--outbound-if4", "wg0", "--config-net", buf, (char*)NULL);
 	error_log("could not exec pasta\n");
@@ -113,7 +121,7 @@ int fn_child_pasta(int clone_pid) {
 	return 1;
 }
 
-int main(int argc, char* argv[]) {
+int main(int argc, const char* const argv[]) {
 	// unshare() -> net,user
 	// fork(), run pasta
 	// fork()
@@ -151,7 +159,6 @@ int main(int argc, char* argv[]) {
 		error_log("running as root is not supported!\n");
 		return 1;
 	}
-
 	if ( (err = parse_args(&ctx, argc, argv) != 0) ) {
 		error_log("invalid arguments\n");
 		return 1;
@@ -160,6 +167,12 @@ int main(int argc, char* argv[]) {
 		error_log("could not create pipes\n");
 		return 1;
 	}
+
+/**
+ *
+ *	Below here we need to clean up file descriptors, heap memory, etc. before returning
+ *
+**/
 
 	//farg.syncpipe1[0] = syncpipe1[0];
 	//farg.syncpipe1[1] = syncpipe1[1];
@@ -181,6 +194,8 @@ int main(int argc, char* argv[]) {
 	 switch (clone_pid = clone3(&cl_args1)) {
 	 case -1:
 	 	error_log("could not clone exec child\n");
+		err = 1;
+		goto cleanup;
 	 case 0:
 		fn_child_exec(outer_euid, outer_egid);
 		err = 1;
@@ -205,6 +220,9 @@ int main(int argc, char* argv[]) {
 	if (buf[0] != '\0') {
 		err = 1;
 	}
+	if (err) {
+		goto parent_final;
+	}
 
 	//if ( (pasta_pid = clone(fn_child_pasta, clone_stk2+SZ_CLONE_STK, SIGCHLD, &clone_pid)) < 0) {
 	//	error_log("could not clone exec_pasta\n");
@@ -219,11 +237,16 @@ int main(int argc, char* argv[]) {
 	switch (pasta_pid = clone3(&cl_args2)) {
 	case -1:
 		error_log("could not clone exec child\n");
+		err = 1;
+		goto parent_final;
 	case 0:
 	       fn_child_pasta(clone_pid);
 	       err = 1;
 	       goto cleanup;
 	default:
+	}
+	if (err) {
+		goto parent_final;
 	}
 
 	error_log("wating 5 seconds to get pasta to setup...\n");
@@ -232,11 +255,8 @@ int main(int argc, char* argv[]) {
 		error_log("pasta couldn't start up.\n");
 		err = 1;
 	}
-	if (err) {
-		goto cleanup;
-	}
 
-cleanup:
+parent_final:
 	buf[0] = (err) ? 'x' : '\0';
 	write(syncpipe2[1], buf, 1);
 
@@ -254,21 +274,21 @@ cleanup:
 			err = 1;
 			break;
 		}
-		if (pfd1.revents & POLLIN) {
-			// pasta should close by itself
+		if (pfds[0].revents) {
+			// pasta should close by itself due to namespace closing
 			waitid(P_PIDFD, clone_pidfd, NULL, WEXITED|WSTOPPED);
 		}
-		if (pfd2.revents & POLLIN) {
+		if (pfds[1].revents) {
 			error_log("pasta exited; exiting...\n");
 			waitid(P_PIDFD, pasta_pidfd, NULL, WEXITED|WSTOPPED);
-			pidfd_kill(clone_pidfd, SIGHUP);
+			pidfd_kill(clone_pidfd, SIGTERM);
 		}
 		c_pfds-=poll_res;
 	}
   
 	//waitpid(clone_pidfd, &wstatus, __WALL);
 	//waitpid(pasta_pid, &wstatus, __WALL);
-
+cleanup:
 	close(syncpipe1[0]);
 	close(syncpipe1[1]);
 	close(syncpipe2[0]);

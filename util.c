@@ -8,10 +8,11 @@
 #define INNER_UGID 1000
 #define SZ_SMOLBUF 64
 
-static char* child_argv[] = { "replace_me", NULL };
+//static const char* child_argv[] = { "replace_me", NULL };
 
 static const char* opts[] = { "bind", "ro-bind", "net-pasta", NULL };
 enum parse_args_state {
+	CMD_PASSTHRU = -2,
 	IDLE = -1,
 	BIND = 0,
 	RO_BIND = 1,
@@ -20,10 +21,10 @@ enum parse_args_state {
 
 /** Super rudimentary command line parser */
 // jailcel --hey --yes ok
-int parse_args(struct context* ctx, int argc, char* argv[]) {
+int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 	int err = 0;
 	int state = IDLE;
-	int n_optargs = 0;
+	int n_optargs = 0; // note: 0th optarg is the name of the opt, similar to argv[0]
 	int n_robinds = 0;
 	int n_binds = 0;
 	int i, j;
@@ -34,21 +35,37 @@ int parse_args(struct context* ctx, int argc, char* argv[]) {
 		switch(state) {
 		case IDLE:
 			n_optargs = 0;
+			// if we're in this state and no -- prefix was found, assume it is
+			// the command to run in namespace
 			if (strncmp("--", argv[i], 2) != 0) {
 				// assume last argv is the command to run
-				if (i == argc-1) { 
-					ctx->cmd = argv[i]; 
-					// TODO: Replace this
-					ctx->argv = child_argv;
-					ctx->argv[0] = argv[i];
-					i++;
-				} 
-				else { err = 1; }
-
-				break;
+//				if (i == argc-1) { 
+//					ctx->cmd = argv[i]; 
+//					// TODO: Replace this
+//					//ctx->argv = child_argv;
+//					ctx->argv[i] = argv[i];
+//					i++;
+//				} 
+//				else { err = 1; }
+//
+//				break;
+				state = CMD_PASSTHRU;
+			} else {
+				for (j = 0; opts[j] != NULL; j++) {
+					state = (strcmp(opts[j], argv[i]+2) == 0) ? j : state;
+				}
 			}
-			for (j = 0; opts[j] != NULL; j++) {
-				state = (strcmp(opts[j], argv[i]+2) == 0) ? j : state;
+			break;
+		case CMD_PASSTHRU:
+			if (n_optargs == 0) {
+				ctx->cmd = argv[i];
+				i++;
+				n_optargs++;
+			} else {
+				// simply copy argv ptr, our job is done here xd
+				ctx->argv = argv+i;
+				i = argc;
+				state = IDLE;
 			}
 			break;
 		case BIND:
