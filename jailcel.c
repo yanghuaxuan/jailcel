@@ -42,8 +42,6 @@
 #define MAX(A,B) (A>B ? A:B)
 #define error_log(...) fprintf(stderr, __VA_ARGS__)
 
-#define SZ_CLONE_STK 65536
-
 constexpr int sz_buf = MAX(4096, PATH_MAX);
 
 static char buf[sz_buf] = { 0 };
