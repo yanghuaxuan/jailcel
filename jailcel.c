@@ -36,6 +36,7 @@
 
 #include "util.h"
 #include "unveil.h"
+#include "xsnprintf.h"
 #include "syscalls.h"
 
 #define MAX(A,B) (A>B ? A:B)
@@ -113,7 +114,7 @@ int fn_child_pasta(int clone_pid) {
 	dup2(nullfd, 1);
 	dup2(nullfd, 2);
 
-	snprintf(buf, sz_buf, "%d", clone_pid);
+	xsnprintf(buf, sz_buf, "%d", clone_pid);
 	/** TODO: Consider clearing environment? */
 	execlp("pasta", "pasta", "-f", "-i", "wg0", "--outbound-if4", "wg0", "--config-net", buf, (char*)NULL);
 	error_log("could not exec pasta\n");
