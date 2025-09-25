@@ -4,9 +4,9 @@
 #include <fcntl.h>
 
 #include "util.h"
+#include "xsnprintf.h"
 
 #define INNER_UGID 1000
-#define SZ_SMOLBUF 64
 
 //static const char* child_argv[] = { "replace_me", NULL };
 
@@ -117,42 +117,62 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 	return err;
 }
 
-// Create 1:1 uid and gid mapping inside new user namespace, with the inner uid/gid set to INNER_UGID
-int map_ugid(uid_t outer_uid, uid_t outer_gid) {
+// Create 1:1 uid and gid mapping inside new user namespace, with the inner uid/gid set to INNER_UGID.
+// 	Returns 0 on success, and -1 otherwise
+int map_ugid(char* buf, size_t sz_buf, uid_t outer_uid, uid_t outer_gid) {
 	int fd;
-	char buf[SZ_SMOLBUF];
-	int err = 0;
+	int status = 0;
 
 	if ( (fd = open("/proc/self/uid_map", O_WRONLY)) < 0) {
-		err = 1;
+		status = -1;
 		goto cleanup;
 	}
-	snprintf(buf, SZ_SMOLBUF, "%d %d %d", outer_uid, INNER_UGID, 1);
-	if (write(fd, buf, SZ_SMOLBUF) < 0) {
-		err = 1;
+	if ( (status = xsnprintf(buf, sz_buf, "%d %d %d", outer_uid, INNER_UGID, 1)) < 0) {
+		close(fd);
+		goto cleanup;
+	}
+	if (write(fd, buf, status+1) < 0) {
+		status = -1;
 	}
 	close(fd);
+	if (status < 0) {
+		goto cleanup;
+	}
 
 	if ( (fd = open("/proc/self/setgroups", O_WRONLY)) < 0) {
-		err = 1;
+		status = -1;
 		goto cleanup;
 	}
-	snprintf(buf, SZ_SMOLBUF, "deny");
-	if (write(fd, buf, 5) < 0) {
-		err = 1;
+	if ( (status = xsnprintf(buf, sz_buf, "deny")) < 0) {
+		close(fd);
+		goto cleanup;
+	}
+	if (write(fd, buf, status+1) < 0) {
+		status = -1;
 	}
 	close(fd);
-
-	if ( (fd = open("/proc/self/gid_map", O_WRONLY)) < 0) {
-		err = 1;
+	if (status < 0) {
 		goto cleanup;
 	}
-	snprintf(buf, SZ_SMOLBUF, "%d %d %d", outer_gid, INNER_UGID, 1);
-	if (write(fd, buf, SZ_SMOLBUF) < 0) {
-		err = 1;
+
+	if ( (fd = open("/proc/self/gid_map", O_WRONLY)) < 0) {
+		status = -1;
+		goto cleanup;
+	}
+	if ( (status = xsnprintf(buf, sz_buf, "%d %d %d", outer_gid, INNER_UGID, 1)) < 0) {
+		status = -1;
+		close(fd);
+		goto cleanup;
+	}
+	if (write(fd, buf, status+1) < 0) {
+		status = -1;
 	}
 	close(fd);
 
 cleanup:
-	return err;
+	// non-negative value implies success
+	if (status > 0) {
+		status = 0;
+	}
+	return status;
 } 

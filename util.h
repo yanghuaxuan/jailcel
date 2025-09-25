@@ -17,6 +17,6 @@ struct context  {
 
 int parse_args(struct context* ctx, int argc, const char* const argv[]);
 
-int map_ugid(uid_t outer_uid, gid_t outer_gid);
+int map_ugid(char* buf, size_t sz_buf, uid_t outer_uid, gid_t outer_gid);
 
 #endif

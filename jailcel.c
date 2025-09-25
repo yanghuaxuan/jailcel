@@ -57,7 +57,7 @@ int fn_child_exec(uid_t outer_uid, uid_t outer_gid) {
 
 	//// for child, we write to syncpipe1, and read syncpipe2
 
-	if (map_ugid(outer_uid, outer_gid) != 0) {
+	if (map_ugid(buf, sz_buf, outer_uid, outer_gid) < 0) {
 		error_log("could not map uid_map and gid_map\n");
 		err = 1;
 		// wait until write to return

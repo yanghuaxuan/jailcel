@@ -1,7 +1,7 @@
 CC := gcc
 CFLAGS := -Wall -std=c23 -ggdb -O0 -lcap
 
-objects = jailcel.o util.o unveil.o
+objects = jailcel.o util.o unveil.o xsnprintf.o
 
 jailcel: $(objects)
 	$(CC) $(CFLAGS) -o $@ $^
@@ -11,6 +11,8 @@ util.o: util.c
 jailcel.o: jailcel.c
 	$(CC) $(CFLAGS) -o $@ -c $^
 unveil.o: unveil.c
+	$(CC) $(CFLAGS) -o $@ -c $^
+xsnprintf.o: xsnprintf.c
 	$(CC) $(CFLAGS) -o $@ -c $^
 
 tests.o: tests.c
