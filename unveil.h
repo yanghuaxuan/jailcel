@@ -17,6 +17,8 @@ struct bind_mnt {
 //	enforcing MS_RDONLY if ro is set.
 //
 //	Note: bind_src is an absolute path from the parent namespace root.
+//
+//	Returns 0 on success, and non-zero otherwise
 int unveil(char* buf, size_t sz_buf, struct bind_mnt binds[], size_t n_binds);
 
 #endif

@@ -65,7 +65,7 @@ static int create_then_bind_mount(const char* src, const char* dst, unsigned lon
 	return 0;
 }
 
-#define GUARD(FN) if ((FN) < 0) { err = 1; goto cleanup; }
+#define GUARD(FN) if ((FN) != 0) { err = 1; goto cleanup; }
 int unveil(char* buf, size_t sz_buf, struct bind_mnt* binds, size_t n_binds) {
 	int fd = -1;
 	int err = 0;

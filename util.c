@@ -154,7 +154,7 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 		err = 1;
 	}
 
-	return err;
+	return -err;
 }
 
 // Create 1:1 uid and gid mapping inside new user namespace, with the inner uid/gid set to INNER_UGID.

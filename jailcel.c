@@ -71,7 +71,9 @@ int fn_child_exec(uid_t outer_uid, uid_t outer_gid) {
 		return 1;
 	}
 
-	unveil(buf, sz_buf, ctx.bind_mnts.binds, ctx.bind_mnts.n_binds);
+	if (unveil(buf, sz_buf, ctx.bind_mnts.binds, ctx.bind_mnts.n_binds) != 0) {
+		error_log("could not unveil\n");
+	}
 
 	// wait for additional configuration from parent (i.e. pasta)
 	if (read(syncpipe2[0], buf, 1) != 1) {
@@ -112,7 +114,10 @@ int fn_child_pasta(int clone_pid) {
 	dup2(nullfd, 1);
 	dup2(nullfd, 2);
 
-	xsnprintf(buf, sz_buf, "%d", clone_pid);
+	if (xsnprintf(buf, sz_buf, "%d", clone_pid) < 0) {
+		error_log("exceeded buffer\n");
+		return 1;
+	}
 	/** TODO: Consider clearing environment? */
 	execlp("pasta", "pasta", "-f", "-i", "wg0", "--outbound-if4", "wg0", "--config-net", buf, (char*)NULL);
 	error_log("could not exec pasta\n");
