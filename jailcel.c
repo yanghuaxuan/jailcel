@@ -71,7 +71,7 @@ int fn_child_exec(uid_t outer_uid, uid_t outer_gid) {
 		return 1;
 	}
 
-	unveil(buf, sz_buf);
+	unveil(buf, sz_buf, ctx.bind_mnts.binds, ctx.bind_mnts.n_binds);
 
 	// wait for additional configuration from parent (i.e. pasta)
 	if (read(syncpipe2[0], buf, 1) != 1) {
@@ -292,6 +292,8 @@ cleanup:
 	close(syncpipe1[1]);
 	close(syncpipe2[0]);
 	close(syncpipe2[1]);
+
+	vec_free(&ctx.bind_mnts);
 
 	return err;
 }

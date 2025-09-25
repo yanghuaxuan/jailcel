@@ -5,11 +5,22 @@
 #include <stdbool.h>
 #include <sys/types.h>
 
+#include "unveil.h"
+
 #define MAX_BINDS 64
 
+struct vec_bind_mnts {
+	struct bind_mnt* binds;
+	size_t n_binds;
+	size_t max;
+};
+int vec_push(struct vec_bind_mnts* vbm, struct bind_mnt bm);
+void vec_free(struct vec_bind_mnts* vbm);
+
 struct context  {
-	const char* ro_binds[MAX_BINDS][2];
-	const char* binds[MAX_BINDS][2];
+	//const char* ro_binds[MAX_BINDS][2];
+	//const char* binds[MAX_BINDS][2];
+	struct vec_bind_mnts bind_mnts;
 	const char* cmd;	// command that'll be ran after unsharing namespaces, and dropping all caps
 	const char* const* argv;		// TODO: args not actually supported yet. For now, we just supply the required first arg
 	bool pasta_up;

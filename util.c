@@ -1,7 +1,9 @@
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <stdlib.h>
 
 #include "util.h"
 #include "xsnprintf.h"
@@ -19,6 +21,31 @@ enum parse_args_state {
 	NET_PASTA = 2,
 };
 
+int vec_push(struct vec_bind_mnts* vbm, struct bind_mnt bm) {
+	if (vbm->binds == NULL) {
+		vbm->max = 1;
+		vbm->binds = calloc(sizeof(struct bind_mnt), vbm->max);
+		if (!vbm->binds) {
+			return -1;
+		}
+	}
+	if (vbm->n_binds >= vbm->max) {
+		vbm->max *= 2;
+		vbm->binds = reallocarray(vbm->binds, sizeof(struct bind_mnt), vbm->max);
+		if (!vbm->binds) {
+			return -1;
+		}
+	}
+	vbm->binds[vbm->n_binds] = bm;
+	vbm->n_binds += 1;
+
+	return 0;
+}
+
+void vec_free(struct vec_bind_mnts* vbm) {
+	free(vbm->binds);
+}
+
 /** Super rudimentary command line parser */
 // jailcel --hey --yes ok
 int parse_args(struct context* ctx, int argc, const char* const argv[]) {
@@ -27,6 +54,7 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 	int n_optargs = 0; // note: 0th optarg is the name of the opt, similar to argv[0]
 	int n_robinds = 0;
 	int n_binds = 0;
+	struct bind_mnt bm = { 0 };
 	int i, j;
 
 	j = 0;
@@ -54,6 +82,9 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 				for (j = 0; opts[j] != NULL; j++) {
 					state = (strcmp(opts[j], argv[i]+2) == 0) ? j : state;
 				}
+				if (state == IDLE) {
+					err = 1;
+				}
 			}
 			break;
 		case CMD_PASSTHRU:
@@ -69,15 +100,19 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 			}
 			break;
 		case BIND:
-			if (n_binds > MAX_BINDS) {
-				err = 1;
-				break;
-			}
-			if (n_optargs >= 1) {
+			//if (n_binds > MAX_BINDS) {
+			//	err = 1;
+			//	break;
+			//}
+			if (n_optargs == 1) {
 				//ctx->binds[n_optargs-1][n_binds] = argv[i];
-				ctx->binds[n_binds][n_optargs-1] = argv[i];
+				//ctx->binds[n_binds][n_optargs-1] = argv[i];
+				bm.bind_src = argv[i];
 			}
-			if (n_optargs >= 2) {
+			if (n_optargs == 2) {
+				bm.bind_dst = argv[i];
+				bm.ro = false;
+				vec_push(&ctx->bind_mnts,bm);
 				state = IDLE;
 				n_binds++;
 			}
@@ -85,15 +120,19 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 			i++;
 			break;
 		case RO_BIND:
-			if (n_robinds > MAX_BINDS) {
-				err = 1;
-				break;
-			}
-			if (n_optargs >= 1) {
+			//if (n_robinds > MAX_BINDS) {
+			//	err = 1;
+			//	break;
+			//}
+			if (n_optargs == 1) {
 				//ctx->ro_binds[n_optargs-1][n_robinds] = argv[i];
-				ctx->ro_binds[n_robinds][n_optargs-1] = argv[i];
+				//ctx->ro_binds[n_robinds][n_optargs-1] = argv[i];
+				bm.bind_src = argv[i];
 			}
-			if (n_optargs >= 2) {
+			if (n_optargs == 2) {
+				bm.bind_dst = argv[i];
+				bm.ro = true;
+				vec_push(&ctx->bind_mnts,bm);
 				state = IDLE;
 				n_robinds++;
 			}
@@ -106,7 +145,8 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 			i++;
 			break;
 		default:
-			break;
+			// we shouldn't be here!!
+			err = 1;
 		}
 	}
 	// mandate that cmds must be set

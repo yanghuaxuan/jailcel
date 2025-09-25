@@ -1,5 +1,6 @@
 CC := gcc
-CFLAGS := -Wall -std=c23 -ggdb -O0 -lcap
+#CFLAGS := -Wall -std=c23 -ggdb -O0 -lcap
+CFLAGS := -Wall -std=c23 -fsanitize=address -ggdb -O0 -lcap
 
 objects = jailcel.o util.o unveil.o xsnprintf.o
 
