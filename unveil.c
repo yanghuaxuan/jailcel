@@ -108,5 +108,5 @@ int unveil(char* buf, size_t sz_buf, struct bind_mnt* binds, size_t n_binds) {
 cleanup:
 	close(fd);
 
-	return err;
+	return -err;
 }

@@ -33,6 +33,7 @@
 #include <sys/capability.h>
 #include <linux/limits.h>
 #include <linux/sched.h>
+#include <stdbool.h>
 
 #include "util.h"
 #include "unveil.h"
@@ -62,6 +63,12 @@ int fn_child_exec(uid_t outer_uid, uid_t outer_gid) {
 		err = 1;
 		// wait until write to return
 	}
+
+	if (unveil(buf, sz_buf, ctx.bind_mnts.binds, ctx.bind_mnts.n_binds) != 0) {
+		error_log("could not unveil\n");
+		err = 1;
+	}
+
 	buf[0] = (err) ? 'x' : '\0';
 	if (write(syncpipe1[1], buf, 1) != 1) {
 		error_log("could not write to syncpipe1\n");
@@ -69,10 +76,6 @@ int fn_child_exec(uid_t outer_uid, uid_t outer_gid) {
 	}
 	if (err) {
 		return 1;
-	}
-
-	if (unveil(buf, sz_buf, ctx.bind_mnts.binds, ctx.bind_mnts.n_binds) != 0) {
-		error_log("could not unveil\n");
 	}
 
 	// wait for additional configuration from parent (i.e. pasta)
@@ -151,9 +154,11 @@ int main(int argc, const char* const argv[]) {
 	struct pollfd pfd2 = { 0 };
 	struct pollfd pfds[2] = { 0 };
 	int poll_res = 0;
+	bool pasta_started = false;
+	pasta_started = false;
 	int c_pfds, n_pfds;
 
-	c_pfds = n_pfds = 2;
+	c_pfds = n_pfds = 0;
 
 	if ( (outer_euid = geteuid()) == 0) {
 		error_log("running as root is not supported!\n");
@@ -205,6 +210,7 @@ int main(int argc, const char* const argv[]) {
 		err = 1;
 		goto cleanup;
 	 default:
+	 	break;
 	 }
 
 	//clone_pid = clone(fn_child_exec, 
@@ -222,10 +228,11 @@ int main(int argc, const char* const argv[]) {
 		err = 1;
 	}
 	if (buf[0] != '\0') {
+		error_log("cmd exec child indicated failure; exiting...\n");
 		err = 1;
 	}
 	if (err) {
-		goto parent_final;
+		goto parent_wait;
 	}
 
 	//if ( (pasta_pid = clone(fn_child_pasta, clone_stk2+SZ_CLONE_STK, SIGCHLD, &clone_pid)) < 0) {
@@ -242,15 +249,17 @@ int main(int argc, const char* const argv[]) {
 	case -1:
 		error_log("could not clone exec child\n");
 		err = 1;
-		goto parent_final;
+		goto parent_wait;
 	case 0:
 	       fn_child_pasta(clone_pid);
 	       err = 1;
 	       goto cleanup;
 	default:
+		pasta_started = true;
+		break;
 	}
 	if (err) {
-		goto parent_final;
+		goto parent_wait;
 	}
 
 	error_log("wating 5 seconds to get pasta to setup...\n");
@@ -260,16 +269,28 @@ int main(int argc, const char* const argv[]) {
 		err = 1;
 	}
 
-parent_final:
+parent_wait:
 	buf[0] = (err) ? 'x' : '\0';
 	write(syncpipe2[1], buf, 1);
 
-	pfd1.fd = clone_pidfd;
-	pfd2.fd = pasta_pidfd;
-	pfd1.events = pfd2.events = POLLIN;
+	// As for pfds array, pfds[0] is always the cmd exec process, and pfds[1] is always 
+	// 	the pasta process. This is because the cmd exec process must always start,
+	// 	but pasta does not need to start. In that case, we can simply pass n_fds=1
+	// 	to poll(2).
 
+	pfd1.fd = clone_pidfd;
+	pfd1.events = POLLIN;
 	pfds[0] = pfd1;
-	pfds[1] = pfd2;
+	n_pfds += 1;
+
+	if (pasta_started) {
+		pfd2.fd = pasta_pidfd;
+		pfd2.events = POLLIN;
+		pfds[1] = pfd2;
+		n_pfds += 1;
+	}
+
+	c_pfds = n_pfds;
 
 	// wait + assure mutual death if one dies
 	while (c_pfds > 0) {
@@ -282,7 +303,7 @@ parent_final:
 			// pasta should close by itself due to namespace closing
 			waitid(P_PIDFD, clone_pidfd, NULL, WEXITED|WSTOPPED);
 		}
-		if (pfds[1].revents) {
+		if (pasta_started && pfds[1].revents) {
 			error_log("pasta exited; exiting...\n");
 			waitid(P_PIDFD, pasta_pidfd, NULL, WEXITED|WSTOPPED);
 			pidfd_kill(clone_pidfd, SIGTERM);
