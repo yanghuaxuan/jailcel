@@ -24,7 +24,7 @@ static const char* dev_dirs[] = { NULL_GUARD("/dev/mqueue", "/dev/pts", "/dev/sh
 
 // Create directories specified by NULL-terminated array dirs, all with the same mode.
 // 	Bails at the first unsuccessful mkdir() call.
-// 	Return 0 if success. Return non-zero otherwise.
+// 	Return 0 if success. Return -1 otherwise.
 static int mkdirs(const char* dirs[], mode_t mode) {
 	int i;
 
@@ -39,7 +39,7 @@ static int mkdirs(const char* dirs[], mode_t mode) {
 
 // creat() file at dest + possibly recursively creating required subdirectories as well, then
 // 	creates a bind mount from src to dest
-// 	Return 0 if success. Return non-zero otherwise.
+// 	Return 0 if success. Return -1 otherwise.
 static int create_then_bind_mount(const char* src, const char* dst, unsigned long extra_bindmnt_flags) {
 	int err = 0;
 	struct stat sb;
@@ -65,7 +65,7 @@ static int create_then_bind_mount(const char* src, const char* dst, unsigned lon
 	return 0;
 }
 
-#define GUARD(FN) if ((FN) != 0) { err = 1; goto cleanup; }
+#define GUARD(FN) if ((FN) < 0) { err = 1; goto cleanup; }
 int unveil(char* buf, size_t sz_buf, struct bind_mnt* binds, size_t n_binds) {
 	int fd = -1;
 	int err = 0;
@@ -87,7 +87,7 @@ int unveil(char* buf, size_t sz_buf, struct bind_mnt* binds, size_t n_binds) {
 
 	for (i = 0; bind_devices[i] != NULL; i++) {
 		GUARD( xsnprintf(buf, sz_buf, "/%s/dev/%s", OLDROOT, bind_devices[i]) )
-		GUARD ( fd = creat(buf+LSEEK_OLDROOT, 0755) )
+		GUARD( fd = creat(buf+LSEEK_OLDROOT, 0755) )
 		close(fd);
 		GUARD( mount(buf, buf+LSEEK_OLDROOT, NULL, MS_BIND, NULL) )
 	}
@@ -97,9 +97,9 @@ int unveil(char* buf, size_t sz_buf, struct bind_mnt* binds, size_t n_binds) {
 	GUARD( mount("tmpfs_shm", "/dev/shm", "tmpfs", MS_NOSUID|MS_NOEXEC|MS_NODEV, NULL) )
 
 	for (i = 0; i < n_binds; i++) {
-		GUARD( xsnprintf(buf, sz_buf, "/oldroot%s", binds[i].bind_src) );
+		GUARD( xsnprintf(buf, sz_buf, "/oldroot%s", binds[i].bind_src) )
 		flags = (binds[i].ro ? MS_RDONLY : 0);
-		create_then_bind_mount(buf, binds[i].bind_dst, flags);
+		GUARD( create_then_bind_mount(buf, binds[i].bind_dst, flags) )
 	}
 
 	GUARD( umount2("oldroot", MNT_DETACH) )

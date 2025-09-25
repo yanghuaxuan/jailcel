@@ -88,16 +88,20 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 			}
 			break;
 		case CMD_PASSTHRU:
-			if (n_optargs == 0) {
-				ctx->cmd = argv[i];
-				i++;
-				n_optargs++;
-			} else {
-				// simply copy argv ptr, our job is done here xd
-				ctx->argv = argv+i;
-				i = argc;
-				state = IDLE;
-			}
+		//	if (n_optargs == 0) {
+		//		ctx->cmd = argv[i];
+		//		i++;
+		//		n_optargs++;
+		//	} else {
+		//		// simply copy argv ptr, our job is done here xd
+		//		ctx->argv = argv+i;
+		//		i = argc;
+		//		state = IDLE;
+		//	}
+			ctx->cmd = argv[i];
+			ctx->argv = argv+i;
+			i = argc;
+			state = IDLE;
 			break;
 		case BIND:
 			//if (n_binds > MAX_BINDS) {
