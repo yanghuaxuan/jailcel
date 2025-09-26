@@ -60,23 +60,27 @@ int fn_child_exec(size_t sz_buf, uid_t outer_uid, uid_t outer_gid) {
 	if (map_ugid(buf, sz_buf, outer_uid, outer_gid) < 0) {
 		error_log("could not map uid_map and gid_map\n");
 		err = 1;
-		// wait until write to return
+		goto sync1_now;
 	}
 
 	if (unveil(buf, sz_buf, ctx.v_bind_mnts.binds, ctx.v_bind_mnts.n_binds) != 0) {
 		error_log("could not unveil\n");
 		err = 1;
+		goto sync1_now;
 	}
 
-	for (i = 0; i < ctx.v_symlinks.n_symlinks; i++) {
+	for (i = 0; i < ctx.v_symlinks.n_symlinks; i++) 
+	{
 		if (symlink(ctx.v_symlinks.symlinks[i].target,
 			    ctx.v_symlinks.symlinks[i].linkpath) < 0)
 		{
 			error_log("one of symlink could not linked\n");
 			err = 1;
+			goto sync1_now;
 		}
 	}
 
+sync1_now:
 	buf[0] = (err) ? 'x' : '\0';
 	if (write(syncpipe1[1], buf, 1) != 1) {
 		error_log("could not write to syncpipe1\n");
