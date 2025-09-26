@@ -45,7 +45,7 @@
 
 constexpr int sz_buf = MAX(4096, PATH_MAX);
 
-// Buffer for use and abused. sharing this pointer globally is fine, as we never
+// Buffer to be used and abused. sharing this pointer globally is fine, as we never
 // share memory between processes.
 static char buf[sz_buf] = { 0 };
 static int syncpipe1[2] = { -1, -1 };
@@ -53,6 +53,7 @@ static int syncpipe2[2] = { -1, -1 };
 static struct context ctx = { 0 };
 
 int fn_child_exec(uid_t outer_uid, uid_t outer_gid) {
+	int i = 0;
 	int err = 0;
 
 //	printf("pointer passed to fn_child_exec %p\n", arg);
@@ -66,9 +67,18 @@ int fn_child_exec(uid_t outer_uid, uid_t outer_gid) {
 		// wait until write to return
 	}
 
-	if (unveil(buf, sz_buf, ctx.bind_mnts.binds, ctx.bind_mnts.n_binds) != 0) {
+	if (unveil(buf, sz_buf, ctx.v_bind_mnts.binds, ctx.v_bind_mnts.n_binds) != 0) {
 		error_log("could not unveil\n");
 		err = 1;
+	}
+
+	for (i = 0; i < ctx.v_symlinks.n_symlinks; i++) {
+		if (symlink(ctx.v_symlinks.symlinks[i].target,
+			    ctx.v_symlinks.symlinks[i].linkpath) < 0)
+		{
+			error_log("one of symlink could not linked\n");
+			err = 1;
+		}
 	}
 
 	buf[0] = (err) ? 'x' : '\0';
@@ -322,7 +332,8 @@ cleanup:
 	close(syncpipe2[0]);
 	close(syncpipe2[1]);
 
-	vec_free(&ctx.bind_mnts);
+	vec_bm_free(&ctx.v_bind_mnts);
+	vec_sym_free(&ctx.v_symlinks);
 
 	return err;
 }

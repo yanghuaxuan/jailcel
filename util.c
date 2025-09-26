@@ -12,19 +12,20 @@
 
 //static const char* child_argv[] = { "replace_me", NULL };
 
-static const char* opts[] = { "bind", "ro-bind", "net-pasta", NULL };
+static const char* opts[] = { "bind", "ro-bind", "net-pasta", "symlink", NULL };
 enum parse_args_state {
 	CMD_PASSTHRU = -2,
 	IDLE = -1,
 	BIND = 0,
 	RO_BIND = 1,
 	NET_PASTA = 2,
+	SYMLINK = 3,
 };
 
-int vec_push(struct vec_bind_mnts* vbm, struct bind_mnt bm) {
+int vec_bm_push(struct vec_bind_mnts* vbm, struct bind_mnt bm) {
 	if (vbm->binds == NULL) {
 		vbm->max = 1;
-		vbm->binds = calloc(sizeof(struct bind_mnt), vbm->max);
+		vbm->binds = malloc(sizeof(struct bind_mnt)*vbm->max);
 		if (!vbm->binds) {
 			return -1;
 		}
@@ -41,9 +42,38 @@ int vec_push(struct vec_bind_mnts* vbm, struct bind_mnt bm) {
 
 	return 0;
 }
-
-void vec_free(struct vec_bind_mnts* vbm) {
+void vec_bm_free(struct vec_bind_mnts* vbm) {
+	if (!vbm) {
+		return;
+	}
 	free(vbm->binds);
+}
+
+int vec_sym_push(struct vec_symlinks* vsl, struct symlink ln) {
+	if (vsl->symlinks == NULL) {
+		vsl->max = 1;
+		vsl->symlinks = malloc(sizeof(struct symlink)*vsl->max);
+		if (!vsl->symlinks) {
+			return -1;
+		}
+	}
+	if (vsl->n_symlinks >= vsl->max) {
+		vsl->max *= 2;
+		vsl->symlinks = reallocarray(vsl->symlinks, sizeof(struct symlink), vsl->max);
+		if (!vsl->symlinks) {
+			return -1;
+		}
+	}
+	vsl->symlinks[vsl->n_symlinks] = ln;
+	vsl->n_symlinks += 1;
+
+	return 0;
+}
+void vec_sym_free(struct vec_symlinks* vsl) {
+	if (!vsl) {
+		return;
+	}
+	free(vsl->symlinks);
 }
 
 /** Super rudimentary command line parser */
@@ -54,6 +84,7 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 	int n_optargs = 0; // note: 0th optarg is the name of the opt, similar to argv[0]
 	int n_robinds = 0;
 	int n_binds = 0;
+	struct symlink symlink = { 0 };
 	struct bind_mnt bm = { 0 };
 	int i, j;
 
@@ -116,11 +147,10 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 				//ctx->binds[n_optargs-1][n_binds] = argv[i];
 				//ctx->binds[n_binds][n_optargs-1] = argv[i];
 				bm.bind_src = argv[i];
-			}
-			if (n_optargs == 2) {
+			} else if (n_optargs == 2) {
 				bm.bind_dst = argv[i];
 				bm.ro = false;
-				vec_push(&ctx->bind_mnts,bm);
+				vec_bm_push(&ctx->v_bind_mnts,bm);
 				state = IDLE;
 				n_binds++;
 			}
@@ -140,11 +170,12 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 				//ctx->ro_binds[n_optargs-1][n_robinds] = argv[i];
 				//ctx->ro_binds[n_robinds][n_optargs-1] = argv[i];
 				bm.bind_src = argv[i];
-			}
-			if (n_optargs == 2) {
+			} else if (n_optargs == 2) {
 				bm.bind_dst = argv[i];
 				bm.ro = true;
-				vec_push(&ctx->bind_mnts,bm);
+				if (vec_bm_push(&ctx->v_bind_mnts,bm) < 0) {
+					err = 1;
+				}
 				state = IDLE;
 				n_robinds++;
 			}
@@ -154,6 +185,23 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 		case NET_PASTA:
 			ctx->pasta_up = true;
 			state = IDLE;
+			i++;
+			break;
+		case SYMLINK:
+			if (n_optargs > 0 && strncmp("--", argv[i], 2) == 0) {
+				err = 1;
+				break;
+			}
+			if (n_optargs == 1) {
+				symlink.target = argv[i];
+			} else if (n_optargs == 2) {
+				symlink.linkpath = argv[i];
+				if (vec_sym_push(&ctx->v_symlinks, symlink) < 0) {
+					err = 1;
+				}
+				state = IDLE;
+			}
+			n_optargs++;
 			i++;
 			break;
 		default:
