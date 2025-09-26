@@ -82,8 +82,6 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 	int err = 0;
 	int state = IDLE;
 	int n_optargs = 0; // note: 0th optarg is the name of the opt, similar to argv[0]
-	int n_robinds = 0;
-	int n_binds = 0;
 	struct symlink symlink = { 0 };
 	struct bind_mnt bm = { 0 };
 	int i, j;
@@ -152,7 +150,6 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 				bm.ro = false;
 				vec_bm_push(&ctx->v_bind_mnts,bm);
 				state = IDLE;
-				n_binds++;
 			}
 			n_optargs++;
 			i++;
@@ -177,7 +174,6 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 					err = 1;
 				}
 				state = IDLE;
-				n_robinds++;
 			}
 			n_optargs++;
 			i++;

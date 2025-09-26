@@ -7,8 +7,6 @@
 
 #include "unveil.h"
 
-#define MAX_BINDS 64
-
 struct vec_bind_mnts {
 	struct bind_mnt* binds;
 	size_t n_binds;
