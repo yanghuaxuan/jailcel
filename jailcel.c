@@ -43,16 +43,15 @@
 #define MAX(A,B) (A>B ? A:B)
 #define error_log(...) fprintf(stderr, __VA_ARGS__)
 
-constexpr int sz_buf = MAX(4096, PATH_MAX);
-
 // Buffer to be used and abused. sharing this pointer globally is fine, as we never
-// share memory between processes.
-static char buf[sz_buf] = { 0 };
+// 	share memory between processes.
+static char* buf = { 0 };
+
 static int syncpipe1[2] = { -1, -1 };
 static int syncpipe2[2] = { -1, -1 };
 static struct context ctx = { 0 };
 
-int fn_child_exec(uid_t outer_uid, uid_t outer_gid) {
+int fn_child_exec(size_t sz_buf, uid_t outer_uid, uid_t outer_gid) {
 	int i = 0;
 	int err = 0;
 
@@ -113,7 +112,7 @@ int fn_child_exec(uid_t outer_uid, uid_t outer_gid) {
 	return 1;
 }
 
-int fn_child_pasta(int clone_pid) {
+int fn_child_pasta(size_t sz_buf, int clone_pid) {
 	// TODO: ideally, we want to pass in clone_pidfd instead of just pid
 	// args is pointer to clone_pid (int)
 	int nullfd;
@@ -167,9 +166,11 @@ int main(int argc, const char* const argv[]) {
 	struct pollfd pfds[2] = { 0 };
 	int poll_res = 0;
 	bool pasta_started = false;
-	pasta_started = false;
+	bool heap_freed = false;
+	size_t sz_buf = MAX(4096, PATH_MAX);
 	int c_pfds, n_pfds;
 
+	pasta_started = false;
 	c_pfds = n_pfds = 0;
 	pfd1.fd = pfd2.fd = -1;
 
@@ -196,6 +197,10 @@ int main(int argc, const char* const argv[]) {
  *
 **/
 
+	if (!(buf = malloc(sz_buf))) {
+		error_log("could not alloc heap for buf\n");
+	}
+
 	//farg.syncpipe1[0] = syncpipe1[0];
 	//farg.syncpipe1[1] = syncpipe1[1];
 	//farg.syncpipe2[0] = syncpipe2[0];
@@ -219,7 +224,7 @@ int main(int argc, const char* const argv[]) {
 		err = 1;
 		goto cleanup;
 	 case 0:
-		fn_child_exec(outer_euid, outer_egid);
+		fn_child_exec(sz_buf, outer_euid, outer_egid);
 		err = 1;
 		goto cleanup;
 	 default:
@@ -264,7 +269,7 @@ int main(int argc, const char* const argv[]) {
 		err = 1;
 		goto parent_wait;
 	case 0:
-	       fn_child_pasta(clone_pid);
+	       fn_child_pasta(sz_buf, clone_pid);
 	       err = 1;
 	       goto cleanup;
 	default:
@@ -285,6 +290,11 @@ int main(int argc, const char* const argv[]) {
 parent_wait:
 	buf[0] = (err) ? 'x' : '\0';
 	write(syncpipe2[1], buf, 1);
+
+	free(buf);
+	vec_bm_free(&ctx.v_bind_mnts);
+	vec_sym_free(&ctx.v_symlinks);
+	heap_freed = true;
 
 	// As for pfds array, pfds[0] is always the cmd exec process, and pfds[1] is always 
 	// 	the pasta process. This is because the cmd exec process must always start,
@@ -313,7 +323,8 @@ parent_wait:
 			break;
 		}
 		if (pfds[0].revents) {
-			// pasta should close by itself due to namespace closing
+			// pasta should close by itself due to namespace closing;
+			// 	no need to kill pasta
 			waitid(P_PIDFD, clone_pidfd, NULL, WEXITED|WSTOPPED);
 		}
 		if (pasta_started && pfds[1].revents) {
@@ -332,8 +343,12 @@ cleanup:
 	close(syncpipe2[0]);
 	close(syncpipe2[1]);
 
-	vec_bm_free(&ctx.v_bind_mnts);
-	vec_sym_free(&ctx.v_symlinks);
+	if (!heap_freed) {
+		free(buf);
+		vec_bm_free(&ctx.v_bind_mnts);
+		vec_sym_free(&ctx.v_symlinks);
+		heap_freed = true;
+	}
 
 	return err;
 }
