@@ -55,9 +55,6 @@ int fn_child_exec(size_t sz_buf, uid_t outer_uid, uid_t outer_gid) {
 	int i = 0;
 	int err = 0;
 
-//	printf("pointer passed to fn_child_exec %p\n", arg);
-//	printf("child outer_uid %d\n", farg->outer_gid);
-
 	//// for child, we write to syncpipe1, and read syncpipe2
 
 	if (map_ugid(buf, sz_buf, outer_uid, outer_gid) < 0) {
@@ -98,9 +95,6 @@ int fn_child_exec(size_t sz_buf, uid_t outer_uid, uid_t outer_gid) {
 		error_log("received non-OK wait from parent, child_exec exiting...\n");
 		return 1;
 	}
-
-	// TODO: Drop all privileges before execing + Unveil
-	// Also do some additional stuff before dropping (i.e. routing)
 
 	if (cap_set_mode(CAP_MODE_NOPRIV)) {
 		error_log("couldn't set mode\n");
@@ -148,9 +142,6 @@ int main(int argc, const char* const argv[]) {
 		// drop all capabilities
 		// exec cmd
 
-	//char clone_stk1[SZ_CLONE_STK] = { 0 };
-	//char clone_stk2[SZ_CLONE_STK] = { 0 };
-	//struct child_exec_args farg = { 0 };
 	int wstatus = 0;
 	int err = 0;
 	struct clone_args cl_args1 = { 0 };
@@ -201,15 +192,6 @@ int main(int argc, const char* const argv[]) {
 		error_log("could not alloc heap for buf\n");
 	}
 
-	//farg.syncpipe1[0] = syncpipe1[0];
-	//farg.syncpipe1[1] = syncpipe1[1];
-	//farg.syncpipe2[0] = syncpipe2[0];
-	//farg.syncpipe2[1] = syncpipe2[1];
-	//farg.outer_uid = outer_euid;
-	//farg.outer_gid = outer_egid;
-	//farg.ctx = &ctx;
-	//printf("parent farg pointer: %p\n", &farg);
-
 	cl_args1.flags = CLONE_NEWCGROUP|CLONE_NEWIPC|CLONE_NEWNET|CLONE_NEWNS|
 			CLONE_NEWPID|CLONE_NEWTIME|CLONE_NEWUSER|CLONE_NEWUTS|
 			CLONE_PIDFD;
@@ -231,16 +213,6 @@ int main(int argc, const char* const argv[]) {
 	 	break;
 	 }
 
-	//clone_pid = clone(fn_child_exec, 
-	//	clone_stk1+SZ_CLONE_STK, 
-	//	CLONE_NEWCGROUP|CLONE_NEWIPC|CLONE_NEWNET|CLONE_NEWNS|CLONE_NEWPID|CLONE_NEWTIME|CLONE_NEWUSER|CLONE_NEWUTS|SIGCHLD,
-	//	&farg);
-	//if (clone_pid < 0) {
-	//	error_log("could not clone exec_child\n");
-	//	err = 1;
-	//	goto cleanup;
-	//}
-
 	if (read(syncpipe1[0], buf, 1) < 0) {
 		error_log("could not read syncpipe1\n");
 		err = 1;
@@ -253,11 +225,6 @@ int main(int argc, const char* const argv[]) {
 		goto parent_wait;
 	}
 
-	//if ( (pasta_pid = clone(fn_child_pasta, clone_stk2+SZ_CLONE_STK, SIGCHLD, &clone_pid)) < 0) {
-	//	error_log("could not clone exec_pasta\n");
-	//	err = 1;
-	//	// risky to goto here; would likely cause a deadlock from waiting on clone_pid
-	//}
 	cl_args2.flags = CLONE_PIDFD;
 	cl_args2.exit_signal = SIGCHLD;
 	cl_args2.stack = 0;
