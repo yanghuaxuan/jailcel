@@ -5,8 +5,11 @@
 #include <stdbool.h>
 #include <sys/types.h>
 
-#include "unveil.h"
-
+struct bind_mnt {
+	const char* bind_src;
+	const char* bind_dst;
+	bool ro;
+};
 struct vec_bind_mnts {
 	struct bind_mnt* binds;
 	size_t n_binds;

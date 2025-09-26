@@ -4,11 +4,7 @@
 #include <stdlib.h>
 #include <stdbool.h>
 
-struct bind_mnt {
-	const char* bind_src;
-	const char* bind_dst;
-	bool ro;
-};
+#include "util.h"
 
 // To be ran immediately after unsharing mount and user namespace, where the mounts are
 //	copied from parent namespace, and we are fully privileged in the new user-
