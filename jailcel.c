@@ -45,6 +45,8 @@
 
 constexpr int sz_buf = MAX(4096, PATH_MAX);
 
+// Buffer for use and abused. sharing this pointer globally is fine, as we never
+// share memory between processes.
 static char buf[sz_buf] = { 0 };
 static int syncpipe1[2] = { -1, -1 };
 static int syncpipe2[2] = { -1, -1 };

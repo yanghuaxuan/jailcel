@@ -108,6 +108,10 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 			//	err = 1;
 			//	break;
 			//}
+			if (n_optargs > 0 && strncmp("--", argv[i], 2) == 0) {
+				err = 1;
+				break;
+			}
 			if (n_optargs == 1) {
 				//ctx->binds[n_optargs-1][n_binds] = argv[i];
 				//ctx->binds[n_binds][n_optargs-1] = argv[i];
@@ -128,6 +132,10 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 			//	err = 1;
 			//	break;
 			//}
+			if (n_optargs > 0 && strncmp("--", argv[i], 2) == 0) {
+				err = 1;
+				break;
+			}
 			if (n_optargs == 1) {
 				//ctx->ro_binds[n_optargs-1][n_robinds] = argv[i];
 				//ctx->ro_binds[n_robinds][n_optargs-1] = argv[i];
