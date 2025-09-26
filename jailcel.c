@@ -161,6 +161,7 @@ int main(int argc, const char* const argv[]) {
 	int c_pfds, n_pfds;
 
 	c_pfds = n_pfds = 0;
+	pfd1.fd = pfd2.fd = -1;
 
 	if ( (outer_euid = geteuid()) == 0) {
 		error_log("running as root is not supported!\n");
