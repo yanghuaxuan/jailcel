@@ -1,5 +1,5 @@
 /** 
- * jailcel - simple sandbox for potentially insecure applications via isolation
+ * jailcel - simple low-level sandbox for potentially insecure applications via namespaces
  *
  * Usage:
  * jailcel [OPTIONS] cmd [args...]
@@ -14,6 +14,7 @@
  * --bind src dst
  * --ro-bind src dst
  * --net-pasta
+ * --pasta-args=[ --arg1 2 3 ]
  */
 
 #define _GNU_SOURCE
