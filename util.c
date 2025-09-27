@@ -96,16 +96,6 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 			// the command to run in namespace
 			if (strncmp("--", argv[i], 2) != 0) {
 				// assume last argv is the command to run
-//				if (i == argc-1) { 
-//					ctx->cmd = argv[i]; 
-//					// TODO: Replace this
-//					//ctx->argv = child_argv;
-//					ctx->argv[i] = argv[i];
-//					i++;
-//				} 
-//				else { err = 1; }
-//
-//				break;
 				state = CMD_PASSTHRU;
 			} else {
 				for (j = 0; opts[j] != NULL; j++) {
@@ -117,33 +107,17 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 			}
 			break;
 		case CMD_PASSTHRU:
-		//	if (n_optargs == 0) {
-		//		ctx->cmd = argv[i];
-		//		i++;
-		//		n_optargs++;
-		//	} else {
-		//		// simply copy argv ptr, our job is done here xd
-		//		ctx->argv = argv+i;
-		//		i = argc;
-		//		state = IDLE;
-		//	}
 			ctx->cmd = argv[i];
 			ctx->argv = argv+i;
 			i = argc;
 			state = IDLE;
 			break;
 		case BIND:
-			//if (n_binds > MAX_BINDS) {
-			//	err = 1;
-			//	break;
-			//}
 			if (n_optargs > 0 && strncmp("--", argv[i], 2) == 0) {
 				err = 1;
 				break;
 			}
 			if (n_optargs == 1) {
-				//ctx->binds[n_optargs-1][n_binds] = argv[i];
-				//ctx->binds[n_binds][n_optargs-1] = argv[i];
 				bm.bind_src = argv[i];
 			} else if (n_optargs == 2) {
 				bm.bind_dst = argv[i];
@@ -155,17 +129,11 @@ int parse_args(struct context* ctx, int argc, const char* const argv[]) {
 			i++;
 			break;
 		case RO_BIND:
-			//if (n_robinds > MAX_BINDS) {
-			//	err = 1;
-			//	break;
-			//}
 			if (n_optargs > 0 && strncmp("--", argv[i], 2) == 0) {
 				err = 1;
 				break;
 			}
 			if (n_optargs == 1) {
-				//ctx->ro_binds[n_optargs-1][n_robinds] = argv[i];
-				//ctx->ro_binds[n_robinds][n_optargs-1] = argv[i];
 				bm.bind_src = argv[i];
 			} else if (n_optargs == 2) {
 				bm.bind_dst = argv[i];
