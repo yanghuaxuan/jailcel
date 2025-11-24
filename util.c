@@ -12,7 +12,7 @@
 
 //static const char* child_argv[] = { "replace_me", NULL };
 
-static const char* opts[] = { "bind", "ro-bind", "net-pasta", "symlink", NULL };
+static const char* opts[] = { "bind", "ro-bind", "net-pasta", "symlink", "pasta-args=[", NULL };
 enum parse_args_state {
 	CMD_PASSTHRU = -2,
 	IDLE = -1,
